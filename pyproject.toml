@@ -1,0 +1,11 @@
+[project]
+name = "noticeboard-models"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["numpy", "torch>=2.6", "transformers>=5.5,<6"]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
