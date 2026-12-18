@@ -1,7 +1,7 @@
 # Noticeboard location models
 
 Two models for Czech official notice boards (*úřední desky*), fine-tuned from
-[RobeCzech](https://huggingface.co/ufal/robeczech-base) for a bachelor's thesis at FIT VUT:
+[RobeCzech](https://huggingface.co/ufal/robeczech-base):
 
 - [**robeczech-location-ner**](https://huggingface.co/TomixUG/robeczech-location-ner) finds
   location mentions (addresses, streets, parcels, cadastral areas, towns) in the text.
