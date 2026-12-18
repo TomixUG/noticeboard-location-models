@@ -18,7 +18,7 @@ scripts/                   training, evaluation and prediction scripts
 models/                    optional local weights (otherwise downloaded from Hugging Face)
 ```
 
-## Run
+## Run with CLI
 
 Needs [uv](https://docs.astral.sh/uv/). The models download from Hugging Face
 on first use (~1 GB). To use your own weights, put them in
@@ -45,6 +45,9 @@ Output:
   }
 ]
 ```
+
+
+## Run as a Python library
 
 From Python:
 
