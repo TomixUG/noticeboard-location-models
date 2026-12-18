@@ -15,7 +15,6 @@ noticeboard_models.py      simple API + command line (start here)
 server.py                  HTTP API
 ner/                       NER windowing, decoding, data loading, metrics
 scripts/                   training, evaluation and prediction scripts
-tests/
 models/                    optional local weights (otherwise downloaded from Hugging Face)
 ```
 
