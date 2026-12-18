@@ -1,4 +1,14 @@
-"""Find locations in Czech notice-board text and classify each one.
+"""Simple API for the location NER and the location classifier.
+
+    from noticeboard_models import LocationNer, LocationClassifier, analyze, context
+
+    ner = LocationNer()
+    classifier = LocationClassifier()
+    locations = ner(text)                               # [{"text", "start", "end"}]
+    classifier("Radniční 1/2", context(text, 35, 47))   # ("PUBLIC_AUTHORITY", 0.99)
+    analyze(text, ner, classifier)                      # both steps
+
+Or from the command line:
 
     uv run noticeboard_models.py notice.txt
     pdftotext notice.pdf - | uv run noticeboard_models.py
@@ -8,134 +18,53 @@ import json
 import sys
 from pathlib import Path
 
-import numpy as np
-import torch
-from huggingface_hub import hf_hub_download
-from transformers import (
-    AutoModelForSequenceClassification,
-    AutoModelForTokenClassification,
-    AutoTokenizer,
-)
+from huggingface_hub import snapshot_download
 
-# Hugging Face model IDs, or paths to local model directories.
+from ner.data import utf16_boundaries
+from ner.model import LocationNerModel
+from scripts.classifier_predict import LocationClassifier as _ClassifierModel
+
+ROOT = Path(__file__).resolve().parent
 NER_MODEL = "TomixUG/robeczech-location-ner"
 CLASSIFIER_MODEL = "TomixUG/robeczech-location-classifier"
 
-if torch.cuda.is_available():
-    DEVICE = "cuda"
-elif torch.backends.mps.is_available():
-    DEVICE = "mps"
-else:
-    DEVICE = "cpu"
+
+def model_dir(name):
+    """A model directory: `name` itself, models/<model name>, or a Hugging Face download."""
+    if Path(name).is_dir():
+        return Path(name)
+    local = ROOT / "models" / Path(name).name
+    if local.is_dir():
+        return local
+    return Path(snapshot_download(name))
 
 
 class LocationNer:
-    """Finds location spans in text of any length.
-
-    The model sees at most 512 tokens, but notices are often much longer. So the
-    text is cut into overlapping windows, logits of tokens that appear in several
-    windows are averaged, and BIO tags are decoded once over the whole text. An
-    address crossing a window border therefore stays one entity.
-    """
+    """Finds location mentions in text of any length (see ner/model.py)."""
 
     def __init__(self, name=NER_MODEL):
-        self.tokenizer = AutoTokenizer.from_pretrained(name)
-        self.model = AutoModelForTokenClassification.from_pretrained(name)
-        self.model.to(DEVICE).eval()
-        # Window size and overlap the model was validated with.
-        if Path(name).is_dir():
-            config_file = Path(name) / "ner_config.json"
-        else:
-            config_file = hf_hub_download(name, "ner_config.json")
-        config = json.loads(Path(config_file).read_text())
-        self.max_length = config["max_length"]  # 512 tokens per window
-        self.stride = config["stride"]  # tokens shared by neighbouring windows
+        self.model = LocationNerModel(model_dir(name))
 
     def __call__(self, text):
         """Return [{"text", "start", "end"}], where text[start:end] is the location."""
-        windows = self.tokenizer(
-            text,
-            truncation=True,
-            max_length=self.max_length,
-            stride=self.stride,
-            return_overflowing_tokens=True,
-            return_offsets_mapping=True,
-            return_special_tokens_mask=True,
-        )
-
-        # Number every token of the text. Window w starts at token w * step.
-        # positions[w][i] is the token number at position i of window w
-        # (-1 for special tokens); offsets[n] is token n's span in the text.
-        special_tokens = self.tokenizer.num_special_tokens_to_add()
-        step = self.max_length - special_tokens - self.stride
-        offsets = []
-        positions = []
-        for w in range(len(windows["input_ids"])):
-            token = w * step
-            window_positions = []
-            for special, offset in zip(
-                windows["special_tokens_mask"][w], windows["offset_mapping"][w]
-            ):
-                if special:
-                    window_positions.append(-1)
-                    continue
-                if token == len(offsets):
-                    offsets.append(tuple(offset))
-                window_positions.append(token)
-                token += 1
-            positions.append(window_positions)
-
-        # Run each window and average the logits of every token.
-        logits_sum = np.zeros((len(offsets), 3))
-        counts = np.zeros(len(offsets))
-        with torch.inference_mode():
-            for w, input_ids in enumerate(windows["input_ids"]):
-                inputs = torch.tensor([input_ids], device=DEVICE)
-                logits = self.model(inputs).logits[0].float().cpu().numpy()
-                for i, token in enumerate(positions[w]):
-                    if token >= 0:
-                        logits_sum[token] += logits[i]
-                        counts[token] += 1
-        average = logits_sum / np.maximum(counts, 1)[:, None]
-        labels = average.argmax(axis=1)  # 0 = O, 1 = B-LOCATION, 2 = I-LOCATION
-
-        # Join B/I tokens into character spans.
-        spans = []
-        start = end = None
-        for label, (a, b) in zip(labels, offsets):
-            if a == b:
-                continue  # token with no characters
-            # A span ends at O, or at a B that starts a new character (byte-level
-            # pieces of one character can share offsets).
-            if start is not None and (label == 0 or (label == 1 and a >= end)):
-                spans.append((start, end))
-                start = None
-            if label != 0:
-                if start is None:
-                    start, end = a, b
-                end = max(end, b)
-        if start is not None:
-            spans.append((start, end))
-        return [{"text": text[s:e], "start": s, "end": e} for s, e in spans]
+        # The model returns UTF-16 offsets (for the web app); convert to Python ones.
+        index = {offset: i for i, offset in enumerate(utf16_boundaries(text))}
+        return [
+            {"text": c["text"], "start": index[c["start"]], "end": index[c["end"]]}
+            for c in self.model.predict(text)
+        ]
 
 
 class LocationClassifier:
-    """Classifies one location mention, given the text around it."""
+    """Classifies a location mention given the text around it."""
 
     def __init__(self, name=CLASSIFIER_MODEL):
-        self.tokenizer = AutoTokenizer.from_pretrained(name)
-        self.model = AutoModelForSequenceClassification.from_pretrained(name)
-        self.model.to(DEVICE).eval()
+        self.model = _ClassifierModel(str(model_dir(name)))
 
     def __call__(self, candidate, context):
         """Return (category, probability)."""
-        inputs = self.tokenizer(
-            context, candidate, truncation=True, max_length=512, return_tensors="pt"
-        ).to(DEVICE)
-        with torch.inference_mode():
-            probabilities = self.model(**inputs).logits[0].float().softmax(-1)
-        best = int(probabilities.argmax())
-        return self.model.config.id2label[best], float(probabilities[best])
+        result = self.model.predict(candidate, context)
+        return result["predicted_label"], result["confidence"]
 
 
 def context(text, start, end, chars=150):

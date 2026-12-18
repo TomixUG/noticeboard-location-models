@@ -1,11 +1,19 @@
 [project]
-name = "noticeboard-models"
+name = "noticeboard-location-models"
 version = "0.1.0"
-requires-python = ">=3.10"
-dependencies = ["numpy", "torch>=2.6", "transformers>=5.5,<6"]
+description = "Location NER and location classifier for Czech official notice boards (RobeCzech)"
+requires-python = ">=3.11"
+dependencies = [
+    "accelerate~=1.14.0",
+    "datasets~=3.0.1",
+    "fastapi>=0.141.1",
+    "huggingface_hub",
+    "numpy",
+    "scikit-learn",
+    "torch~=2.13.0",
+    "transformers~=5.5.0",
+    "uvicorn>=0.52.4",
+]
 
 [dependency-groups]
-dev = ["pytest"]
-
-[tool.pytest.ini_options]
-pythonpath = ["."]
+dev = ["httpx>=0.28.1"]

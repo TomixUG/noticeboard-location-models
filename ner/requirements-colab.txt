@@ -1,0 +1,6 @@
+# Colab supplies torch; retain a compatible installed build instead of pulling
+# the local project's full dependency tree.
+torch>=2.6,<3
+transformers~=5.5.0
+accelerate~=1.14.0
+numpy>=1.26,<3
